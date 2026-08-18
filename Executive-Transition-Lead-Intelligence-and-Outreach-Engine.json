@@ -1,0 +1,1229 @@
+{
+  "name": "Executive Transition Lead Intelligence & Outreach Engine",
+  "nodes": [
+    {
+      "parameters": {
+        "documentId": {
+          "__rl": true,
+          "mode": "list",
+          "value": "",
+          "cachedResultName": "Executive Transition Leads (Google Sheet)"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "name",
+          "value": "Sender_Profile",
+          "cachedResultName": "Sender_Profile"
+        },
+        "options": {}
+      },
+      "id": "e0700308-d6e6-468e-b06c-d32696d9fb79",
+      "name": "Load Sender Profile",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [
+        -4256,
+        544
+      ]
+    },
+    {
+      "parameters": {
+        "documentId": {
+          "__rl": true,
+          "mode": "list",
+          "value": "",
+          "cachedResultName": "Executive Transition Leads (Google Sheet)"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "name",
+          "value": "Prospects",
+          "cachedResultName": "Prospects"
+        },
+        "options": {}
+      },
+      "id": "a0b0318a-2a7c-4b2a-9330-12202173f7b6",
+      "name": "Load Known Prospects",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [
+        -4032,
+        736
+      ],
+      "alwaysOutputData": true
+    },
+    {
+      "parameters": {
+        "documentId": {
+          "__rl": true,
+          "mode": "list",
+          "value": "",
+          "cachedResultName": "Executive Transition Leads (Google Sheet)"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "name",
+          "value": "Target_Profile",
+          "cachedResultName": "Target_Profile"
+        },
+        "options": {}
+      },
+      "id": "1c385ba0-5951-4e88-87e2-a519ece6af87",
+      "name": "Load Target Profile",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [
+        -3808,
+        544
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const profile = $input.first().json;\n\nconst enabled = String(profile.monitoring_enabled).toLowerCase();\nif (enabled === 'false' || enabled === '0' || enabled === 'no') {\n  return [];\n}\n\nconst splitList = (v) =>\n  String(v || '')\n    .split(',')\n    .map((s) => s.trim())\n    .filter((s) => s.length > 0);\n\nconst titles = splitList(profile.target_roles);\nconst locations = splitList(profile.target_locations);\nconst industries = splitList(profile.target_industries);\n\nconst minSize = parseInt(profile.minimum_company_size, 10);\nconst maxSize = parseInt(profile.maximum_company_size, 10);\nconst sizeRanges = [];\nif (!isNaN(minSize) && !isNaN(maxSize)) {\n  sizeRanges.push(minSize + ',' + maxSize);\n}\n\nconst apolloBody = {\n  person_titles: titles,\n  person_locations: locations,\n  include_similar_titles: true,\n  page: 1,\n  per_page: 25,\n};\nif (sizeRanges.length > 0) {\n  apolloBody.organization_num_employees_ranges = sizeRanges;\n}\n\nreturn [\n  {\n    json: {\n      apolloBody,\n      profile,\n      target_industries: industries,\n      excluded_roles: splitList(profile.excluded_roles),\n      role_change_max_age_days: parseInt(profile.role_change_max_age_days, 10) || 90,\n    },\n  },\n];"
+      },
+      "id": "8bbbf0b4-0cbe-4d5c-bfd8-c357f7de7e70",
+      "name": "Build Search Queries",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -3584,
+        544
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.apollo.io/api/v1/mixed_people/api_search",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpTemplatedCustomAuth",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            },
+            {
+              "name": "Cache-Control",
+              "value": "no-cache"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.apolloBody) }}",
+        "options": {
+          "response": {
+            "response": {
+              "responseFormat": "json"
+            }
+          }
+        }
+      },
+      "id": "1c151167-134c-4c2a-ac95-f4f41d925e87",
+      "name": "Apollo People Search",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        -3360,
+        544
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const out = [];\nfor (const item of $input.all()) {\n  const people = Array.isArray(item.json.people) ? item.json.people : [];\n  for (const person of people) {\n    out.push({ json: { person } });\n  }\n}\nreturn out;"
+      },
+      "id": "e49512a7-99cd-4dbd-bb70-0840229319f0",
+      "name": "Parse Response",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -3136,
+        544
+      ]
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "const p = $json.person || {};\nconst org = p.organization || {};\nconst history = Array.isArray(p.employment_history) ? p.employment_history : [];\n\nlet current = history.find((h) => h && h.current === true);\nif (!current && history.length > 0) current = history[0];\n\nconst previous = history.find((h) => h && h.current !== true) || null;\n\nconst newRole = (current && current.title) || p.title || '';\nconst previousRole = previous && previous.title ? previous.title : '';\nconst roleStartedAt = (current && current.start_date) ? current.start_date : '';\n\nlet roleChangeType = 'UNKNOWN';\nif (previous) {\n  const prevOrg = (previous.organization_name || '').trim().toLowerCase();\n  const curOrg = ((current && current.organization_name) || org.name || '').trim().toLowerCase();\n  if (prevOrg && curOrg && prevOrg !== curOrg) {\n    roleChangeType = 'NEW_COMPANY';\n  } else if (previousRole && newRole && previousRole.trim().toLowerCase() !== newRole.trim().toLowerCase()) {\n    roleChangeType = 'PROMOTION';\n  } else {\n    roleChangeType = 'NEW_ROLE';\n  }\n}\n\nconst domain = org.primary_domain || (org.website_url ? String(org.website_url).replace(/^https?:\\/\\//, '').replace(/^www\\./, '').replace(/\\/.*$/, '') : '');\n\nconst locationParts = [p.city, p.state, p.country].filter((x) => x && String(x).trim().length > 0);\n\nconst normalized = {\n  prospect_id: 'apollo_' + (p.id || ''),\n  source: 'apollo',\n  source_person_id: p.id || '',\n  first_name: p.first_name || '',\n  last_name: p.last_name || '',\n  full_name: p.name || [p.first_name, p.last_name].filter(Boolean).join(' '),\n  company: org.name || (current && current.organization_name) || '',\n  company_domain: domain,\n  industry: org.industry || '',\n  location: locationParts.join(', '),\n  previous_role: previousRole,\n  new_role: newRole,\n  role_change_type: roleChangeType,\n  role_started_at: roleStartedAt,\n  profile_url: p.linkedin_url || '',\n  company_description: org.short_description || '',\n  discovered_at: new Date().toISOString(),\n};\n\nreturn { json: normalized };"
+      },
+      "id": "cc40a48b-91d0-4ee2-9e5a-c887c2c18c8d",
+      "name": "Normalize Prospect",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -2912,
+        544
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const profile = $('Load Target Profile').first().json;\nconst maxAge = parseInt(profile.role_change_max_age_days, 10) || 90;\nconst lower = (s) => String(s || '').trim().toLowerCase();\nconst splitList = (v) => String(v || '').split(',').map((s) => s.trim().toLowerCase()).filter((s) => s.length > 0);\nconst targetRoles = splitList(profile.target_roles);\nconst excluded = splitList(profile.excluded_roles);\n\nconst known = new Set(\n  $('Load Known Prospects').all()\n    .map((i) => i.json && i.json.prospect_id)\n    .filter((x) => x && String(x).trim().length > 0)\n);\n\nconst now = Date.now();\nconst relevanceRe = /(operation|coo|cto|revops|rev ops|customer|support|service|process|transformation|\\bit\\b|digital)/;\nconst out = [];\n\nfor (const it of $input.all()) {\n  const p = it.json;\n  if (!p || !p.new_role) continue;\n  const role = lower(p.new_role);\n\n  // Deduplication\n  if (known.has(p.prospect_id)) continue;\n\n  // Excluded roles\n  const excludedHit = excluded.some((e) => e && role.includes(e));\n  if (excludedHit) continue;\n\n  // Role relevance\n  const relevant = targetRoles.some((t) => t && (role.includes(t) || t.includes(role))) || relevanceRe.test(role);\n  if (!relevant) continue;\n\n  // Recency / role-change verification\n  let verified = false;\n  let recentEnough = false;\n  if (p.role_started_at) {\n    const d = new Date(p.role_started_at).getTime();\n    if (!isNaN(d)) {\n      verified = true;\n      const days = (now - d) / 86400000;\n      recentEnough = days <= maxAge;\n    }\n  }\n  if (!verified) {\n    // Timing unverifiable -> allow through but flagged (handled as CONSIDER later)\n    recentEnough = true;\n  }\n  if (verified && !recentEnough) continue; // clearly old -> not a transition lead\n\n  out.push({\n    json: {\n      ...p,\n      role_change_verified: verified,\n      recent_enough: recentEnough,\n      excluded_hit: false,\n    },\n  });\n}\n\nreturn out;"
+      },
+      "id": "5732e1ab-b5c7-4aa2-baf6-1d3de6e2b7d4",
+      "name": "Pre-Filter",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -3040,
+        416
+      ]
+    },
+    {
+      "parameters": {
+        "promptType": "define",
+        "text": "=Evaluate this professional as a potential prospect for automation consulting.\n\nFirst Name: {{ $json.first_name }}\nCompany: {{ $json.company }}\nIndustry: {{ $json.industry }}\nCompany Description: {{ $json.company_description }}\nPrevious Role: {{ $json.previous_role }}\nNew Role: {{ $json.new_role }}\nRole Change Type: {{ $json.role_change_type }}\nRole Start Date: {{ $json.role_started_at }}\nRole Change Verified: {{ $json.role_change_verified }}\n\nReturn a JSON object with your analysis.",
+        "hasOutputParser": true,
+        "options": {
+          "systemMessage": "You qualify prospects for a Service Operations Automation Consultant specializing in AI-powered workflow automation, service operations, technical support processes, customer operations, workflow reliability, troubleshooting, integrations, and operational efficiency.\n\nAnalyze: (1) operational responsibilities likely in the new role; (2) the role's influence over processes/systems; (3) whether repetitive operational workflows are relevant; (4) plausible automation opportunities; (5) whether the Service Operations Automation offering is relevant; (6) the strongest outreach angle.\n\nCRITICAL: Separate VERIFIED FACTS from REASONABLE HYPOTHESES. Never claim the company definitely has a problem unless the data proves it. Frame challenges as \"may be relevant areas to assess\" rather than asserting problems exist. fit_score is 0-100. qualification is QUALIFIED, CONSIDER, or NOT_QUALIFIED. Base fit on role relevance, seniority/influence, and how well operational responsibilities map to automation consulting."
+        }
+      },
+      "id": "83d72882-9499-4100-ae65-d8488b7678e6",
+      "name": "AI Prospect Qualification",
+      "type": "@n8n/n8n-nodes-langchain.agent",
+      "typeVersion": 3.1,
+      "position": [
+        -2816,
+        416
+      ]
+    },
+    {
+      "parameters": {
+        "model": {
+          "__rl": true,
+          "mode": "list",
+          "value": "gpt-5-mini"
+        },
+        "builtInTools": {},
+        "options": {}
+      },
+      "id": "69354fb0-c4c3-4be0-abe3-5c1594c71ecd",
+      "name": "Qualification Model",
+      "type": "@n8n/n8n-nodes-langchain.lmChatOpenAi",
+      "typeVersion": 1.3,
+      "position": [
+        -2320,
+        656
+      ],
+      "credentials": {
+        "openAiApi": {
+          "id": "HMwXhiOA26m83deG",
+          "name": "OpenAI account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "schemaType": "manual",
+        "inputSchema": "{\"type\":\"object\",\"properties\":{\"fit_score\":{\"type\":\"number\"},\"qualification\":{\"type\":\"string\",\"enum\":[\"QUALIFIED\",\"CONSIDER\",\"NOT_QUALIFIED\"]},\"role_relevance\":{\"type\":\"string\"},\"likely_responsibilities\":{\"type\":\"array\",\"items\":{\"type\":\"string\"}},\"likely_operational_challenges\":{\"type\":\"array\",\"items\":{\"type\":\"string\"}},\"automation_opportunities\":{\"type\":\"array\",\"items\":{\"type\":\"string\"}},\"recommended_service\":{\"type\":\"string\"},\"outreach_angle\":{\"type\":\"string\"},\"reasoning_summary\":{\"type\":\"string\"}},\"required\":[\"fit_score\",\"qualification\",\"role_relevance\",\"likely_responsibilities\",\"automation_opportunities\",\"recommended_service\",\"outreach_angle\",\"reasoning_summary\"]}"
+      },
+      "id": "b900ccfd-9831-4b36-a0f4-03ab22709002",
+      "name": "Qualification Schema",
+      "type": "@n8n/n8n-nodes-langchain.outputParserStructured",
+      "typeVersion": 1.3,
+      "position": [
+        -2672,
+        640
+      ]
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "const ai = $json.output || {};\nconst p = $('Pre-Filter').item.json;\n\nlet fit = Number(ai.fit_score);\nif (isNaN(fit)) fit = 0;\n\nlet qualification = 'NOT_QUALIFIED';\nif (fit >= 80) qualification = 'QUALIFIED';\nelse if (fit >= 65) qualification = 'CONSIDER';\n\n// Hard rules (deterministic result is authoritative)\nif (p.recent_enough === false) qualification = 'NOT_QUALIFIED';\nif (p.excluded_hit === true) qualification = 'NOT_QUALIFIED';\n// Insufficient role-change evidence -> at most CONSIDER\nif (p.role_change_verified !== true && qualification === 'QUALIFIED') qualification = 'CONSIDER';\n\nlet status = 'NOT_QUALIFIED';\nif (qualification === 'QUALIFIED') status = 'QUALIFIED';\nelse if (qualification === 'CONSIDER') status = 'CONSIDER';\n\nconst toList = (v) => Array.isArray(v) ? v : (v ? [v] : []);\n\nconst record = {\n  prospect_id: p.prospect_id,\n  source: p.source,\n  source_person_id: p.source_person_id,\n  first_name: p.first_name,\n  last_name: p.last_name,\n  full_name: p.full_name,\n  company: p.company,\n  company_domain: p.company_domain,\n  industry: p.industry,\n  location: p.location,\n  previous_role: p.previous_role,\n  new_role: p.new_role,\n  role_change_type: p.role_change_type,\n  role_started_at: p.role_started_at,\n  role_change_verified: p.role_change_verified === true,\n  profile_url: p.profile_url,\n  company_description: p.company_description,\n  discovered_at: p.discovered_at,\n  fit_score: fit,\n  qualification: qualification,\n  role_relevance: ai.role_relevance || '',\n  likely_responsibilities: toList(ai.likely_responsibilities).join('; '),\n  automation_opportunities: toList(ai.automation_opportunities).join('; '),\n  recommended_service: ai.recommended_service || '',\n  outreach_angle: ai.outreach_angle || '',\n  reasoning_summary: ai.reasoning_summary || '',\n  status: status,\n};\n\nreturn { json: record };"
+      },
+      "id": "8bd06a2e-2282-41aa-9414-52b9e07e05af",
+      "name": "Deterministic Qualification",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -2464,
+        416
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "appendOrUpdate",
+        "documentId": {
+          "__rl": true,
+          "mode": "list",
+          "value": "",
+          "cachedResultName": "Executive Transition Leads (Google Sheet)"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "name",
+          "value": "Prospects",
+          "cachedResultName": "Prospects"
+        },
+        "columns": {
+          "mappingMode": "autoMapInputData",
+          "value": {},
+          "matchingColumns": [
+            "prospect_id"
+          ],
+          "schema": [
+            {
+              "id": "prospect_id",
+              "displayName": "prospect_id",
+              "required": false,
+              "defaultMatch": true,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            }
+          ]
+        },
+        "options": {
+          "handlingExtraData": "insertInNewColumn"
+        }
+      },
+      "id": "a9593755-39b3-4a1d-b478-2729470a6061",
+      "name": "Write Prospects",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [
+        -2240,
+        320
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "qualified",
+              "leftValue": "={{ $json.qualification }}",
+              "rightValue": "QUALIFIED",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "05d1dcce-8166-4c38-bc3f-b3c4217b4fcd",
+      "name": "Is Qualified?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        -2240,
+        512
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.apollo.io/api/v1/people/match",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpTemplatedCustomAuth",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            },
+            {
+              "name": "Cache-Control",
+              "value": "no-cache"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ id: $json.source_person_id, first_name: $json.first_name, last_name: $json.last_name, organization_name: $json.company, domain: $json.company_domain, reveal_personal_emails: true }) }}",
+        "options": {
+          "response": {
+            "response": {
+              "responseFormat": "json"
+            }
+          }
+        }
+      },
+      "id": "e51dd38d-95d0-4766-8bb9-783aa62b8799",
+      "name": "Contact Enrichment (Apollo)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        -2016,
+        416
+      ]
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "const p = $('Is Qualified?').item.json;\nconst person = ($json && $json.person) ? $json.person : {};\n\nconst email = (person.email && String(person.email).includes('@')) ? String(person.email).trim() : '';\nlet emailStatus = 'NOT_FOUND';\nif (email) {\n  const s = String(person.email_status || '').toLowerCase();\n  emailStatus = (s === 'verified') ? 'VERIFIED' : 'UNVERIFIED';\n}\n\nreturn {\n  json: {\n    ...p,\n    email: email,\n    email_status: emailStatus,\n    contact_source: email ? 'apollo' : '',\n  },\n};"
+      },
+      "id": "3229d20e-2c80-4bb4-8bb1-7f9d0778c0db",
+      "name": "Set Email Status",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -1792,
+        416
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "has-email",
+              "leftValue": "={{ $json.email_status }}",
+              "rightValue": "NOT_FOUND",
+              "operator": {
+                "type": "string",
+                "operation": "notEquals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "0916bf91-ca60-410d-ab0d-cd962283c59b",
+      "name": "Has Email?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        -1568,
+        416
+      ]
+    },
+    {
+      "parameters": {
+        "promptType": "define",
+        "text": "=Write a personalized cold outreach email AS the sender (first person), to this prospect.\n\nSENDER (this is me — write as me):\nName: {{ $('Load Sender Profile').first().json.full_name }}\nHeadline: {{ $('Load Sender Profile').first().json.headline }}\nAbout me: {{ $('Load Sender Profile').first().json.resume_summary }}\nServices: {{ $('Load Sender Profile').first().json.services }}\n\nPROSPECT:\nFirst Name: {{ $json.first_name }}\nCompany: {{ $json.company }}\nIndustry: {{ $json.industry }}\nPrevious Role: {{ $json.previous_role }}\nNew Role: {{ $json.new_role }}\nRole Change Type: {{ $json.role_change_type }}\nRole Started: {{ $json.role_started_at }}\nQualification analysis: {{ $json.reasoning_summary }}\nRole relevance: {{ $json.role_relevance }}\nAutomation opportunities: {{ $json.automation_opportunities }}\nRecommended service: {{ $json.recommended_service }}\nOutreach angle: {{ $json.outreach_angle }}\n\nReturn JSON with subject, message, cta.",
+        "hasOutputParser": true,
+        "options": {
+          "systemMessage": "You write short, human, personalized B2B outreach emails in the FIRST PERSON as the sender described. The email must: (1) naturally acknowledge the prospect's recent role transition (e.g. \"Congratulations on stepping into the ... role\"); (2) connect the new responsibility to automation WITHOUT pretending to know their internal problems — frame areas as \"may be worth reviewing\"; (3) briefly say what the sender does; (4) end with a low-pressure CTA. Keep the message body approximately 60-120 words. AVOID: generic AI buzzwords, fake familiarity, fake research, aggressive selling, long introductions, guaranteed ROI claims, and invented company problems. Do NOT include a signature or sign-off in the message field (it is appended separately). subject is a short email subject line. cta is the single closing call-to-action sentence."
+        }
+      },
+      "id": "ddc4db04-9ec5-4233-a2f6-c8c178c13151",
+      "name": "AI Outreach Writer",
+      "type": "@n8n/n8n-nodes-langchain.agent",
+      "typeVersion": 3.1,
+      "position": [
+        -1344,
+        176
+      ]
+    },
+    {
+      "parameters": {
+        "model": {
+          "__rl": true,
+          "mode": "list",
+          "value": "gpt-5-mini"
+        },
+        "builtInTools": {},
+        "options": {}
+      },
+      "id": "9bcbc4ad-22a5-42c0-8c31-3b776585afe6",
+      "name": "Outreach Model",
+      "type": "@n8n/n8n-nodes-langchain.lmChatOpenAi",
+      "typeVersion": 1.3,
+      "position": [
+        -1328,
+        400
+      ],
+      "credentials": {
+        "openAiApi": {
+          "id": "HMwXhiOA26m83deG",
+          "name": "OpenAI account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "schemaType": "manual",
+        "inputSchema": "{\"type\":\"object\",\"properties\":{\"subject\":{\"type\":\"string\"},\"message\":{\"type\":\"string\"},\"cta\":{\"type\":\"string\"}},\"required\":[\"subject\",\"message\",\"cta\"]}"
+      },
+      "id": "179b4941-df1c-4d41-a13f-ff2f97055661",
+      "name": "Outreach Schema",
+      "type": "@n8n/n8n-nodes-langchain.outputParserStructured",
+      "typeVersion": 1.3,
+      "position": [
+        -1200,
+        400
+      ]
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "const ai = $json.output || {};\nconst p = $('Set Email Status').item.json;\nconst s = $('Load Sender Profile').first().json;\n\nconst subject = ai.subject || ('Congratulations on the new role at ' + p.company);\nconst bodyMsg = ai.message || '';\nconst cta = ai.cta || '';\nconst signature = s.signature || ((s.full_name || '') + '\\n' + (s.headline || ''));\n\nconst message = [bodyMsg, cta, signature].filter((x) => x && String(x).trim().length > 0).join('\\n\\n');\n\nconst opps = p.automation_opportunities || '';\nconst outreach_id = 'out_' + p.prospect_id + '_' + Date.now();\n\nconst reviewText = [\n  'NEW EXECUTIVE TRANSITION LEAD',\n  '',\n  'Name: ' + p.full_name,\n  'Company: ' + p.company,\n  'Previous Role: ' + (p.previous_role || '(unknown)'),\n  'New Role: ' + p.new_role,\n  'Transition: ' + p.role_change_type,\n  'Started: ' + (p.role_started_at || '(unverified)'),\n  'Fit: ' + p.fit_score + '%',\n  '',\n  'Why Relevant:',\n  p.reasoning_summary,\n  '',\n  'Automation Opportunities:',\n  opps,\n  '',\n  'Email: ' + p.email + ' (' + p.email_status + ')',\n  '',\n  'Suggested Outreach:',\n  'Subject: ' + subject,\n  '',\n  message,\n  '',\n  'Prospect ID: ' + p.prospect_id,\n].join('\\n');\n\nreturn {\n  json: {\n    ...p,\n    subject: subject,\n    message: message,\n    cta: cta,\n    reviewText: reviewText,\n    outreach_id: outreach_id,\n    sender_name: s.full_name || '',\n    sender_email: s.my_email || '',\n  },\n};"
+      },
+      "id": "09d0d96d-0e8d-4e79-a2ae-1f9b2431ecb5",
+      "name": "Build Review",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -992,
+        272
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "sendAndWait",
+        "chatId": "<__PLACEHOLDER_VALUE__Your Telegram chat ID (ask @get_id_bot)__>",
+        "message": "={{ $json.reviewText }}",
+        "approvalOptions": {
+          "values": {
+            "approvalType": "double",
+            "approveLabel": "✅ Approve & Send",
+            "disapproveLabel": "❌ Skip"
+          }
+        },
+        "options": {
+          "limitWaitTime": {
+            "values": {
+              "resumeAmount": 24
+            }
+          }
+        }
+      },
+      "id": "debcea5f-b346-4e9b-8850-caae4a65d7df",
+      "name": "Telegram Approval",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        -768,
+        272
+      ],
+      "webhookId": "0c7cf13e-065c-4444-aeaa-d5892915dd36",
+      "credentials": {
+        "telegramApi": {
+          "id": "SdCLjAuT9bkINQKf",
+          "name": "Telegram account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "approved",
+              "leftValue": "={{ $json.data.approved }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "65aee2cb-0120-47de-87b7-a980c4b3b170",
+      "name": "Approved?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        -544,
+        272
+      ]
+    },
+    {
+      "parameters": {
+        "sendTo": "={{ $(\"Build Review\").item.json.email }}",
+        "subject": "={{ $(\"Build Review\").item.json.subject }}",
+        "emailType": "text",
+        "message": "={{ $(\"Build Review\").item.json.message }}",
+        "options": {
+          "appendAttribution": false,
+          "senderName": "={{ $(\"Build Review\").item.json.sender_name }}",
+          "replyTo": "={{ $(\"Build Review\").item.json.sender_email }}"
+        }
+      },
+      "id": "66c34380-f320-4fe5-9415-26a30d175977",
+      "name": "Send Email (as me)",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.2,
+      "position": [
+        -320,
+        176
+      ],
+      "webhookId": "a4786bd8-2089-408e-b621-ccab6b66bd8b"
+    },
+    {
+      "parameters": {
+        "chatId": "<__PLACEHOLDER_VALUE__Your Telegram chat ID (ask @get_id_bot)__>",
+        "text": "=✅ EMAIL SENT\n\nTo: {{ $('Build Review').item.json.full_name }} ({{ $('Build Review').item.json.email }})\nCompany: {{ $('Build Review').item.json.company }}\nNew Role: {{ $('Build Review').item.json.new_role }}\nSubject: {{ $('Build Review').item.json.subject }}\nGmail message ID: {{ $json.id }}\nProspect ID: {{ $('Build Review').item.json.prospect_id }}",
+        "additionalFields": {
+          "appendAttribution": false
+        }
+      },
+      "id": "048b679f-6691-4c86-a603-a9bde71bdcaa",
+      "name": "Telegram Notify (Sent)",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        -96,
+        80
+      ],
+      "webhookId": "b550369a-fbb2-4b1e-bc99-e406df4e4474",
+      "credentials": {
+        "telegramApi": {
+          "id": "SdCLjAuT9bkINQKf",
+          "name": "Telegram account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "appendOrUpdate",
+        "documentId": {
+          "__rl": true,
+          "mode": "list",
+          "value": "",
+          "cachedResultName": "Executive Transition Leads (Google Sheet)"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "name",
+          "value": "Outreach_Log",
+          "cachedResultName": "Outreach_Log"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "matchingColumns": [
+            "outreach_id"
+          ],
+          "value": {
+            "outreach_id": "={{ $(\"Build Review\").item.json.outreach_id }}",
+            "prospect_id": "={{ $(\"Build Review\").item.json.prospect_id }}",
+            "channel": "email",
+            "subject": "={{ $(\"Build Review\").item.json.subject }}",
+            "message": "={{ $(\"Build Review\").item.json.message }}",
+            "status": "SENT",
+            "approved_at": "={{ $now.toISO() }}",
+            "sent_at": "={{ $now.toISO() }}",
+            "reply_status": "",
+            "notes": "=Gmail message ID: {{ $json.id }}"
+          },
+          "schema": [
+            {
+              "id": "outreach_id",
+              "displayName": "outreach_id",
+              "required": false,
+              "defaultMatch": true,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "prospect_id",
+              "displayName": "prospect_id",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": false
+            },
+            {
+              "id": "channel",
+              "displayName": "channel",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": false
+            },
+            {
+              "id": "subject",
+              "displayName": "subject",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": false
+            },
+            {
+              "id": "message",
+              "displayName": "message",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": false
+            },
+            {
+              "id": "status",
+              "displayName": "status",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": false
+            },
+            {
+              "id": "approved_at",
+              "displayName": "approved_at",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": false
+            },
+            {
+              "id": "sent_at",
+              "displayName": "sent_at",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": false
+            },
+            {
+              "id": "reply_status",
+              "displayName": "reply_status",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": false
+            },
+            {
+              "id": "notes",
+              "displayName": "notes",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": false
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "00147479-f246-49ec-8879-a5dcd6705705",
+      "name": "Log Outreach (Sent)",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [
+        -96,
+        272
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "appendOrUpdate",
+        "documentId": {
+          "__rl": true,
+          "mode": "list",
+          "value": "",
+          "cachedResultName": "Executive Transition Leads (Google Sheet)"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "name",
+          "value": "Outreach_Log",
+          "cachedResultName": "Outreach_Log"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "matchingColumns": [
+            "outreach_id"
+          ],
+          "value": {
+            "outreach_id": "={{ $(\"Build Review\").item.json.outreach_id }}",
+            "prospect_id": "={{ $(\"Build Review\").item.json.prospect_id }}",
+            "channel": "email",
+            "subject": "={{ $(\"Build Review\").item.json.subject }}",
+            "message": "={{ $(\"Build Review\").item.json.message }}",
+            "status": "SKIPPED",
+            "approved_at": "",
+            "sent_at": "",
+            "reply_status": "",
+            "notes": "Declined at Telegram review"
+          },
+          "schema": [
+            {
+              "id": "outreach_id",
+              "displayName": "outreach_id",
+              "required": false,
+              "defaultMatch": true,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "prospect_id",
+              "displayName": "prospect_id",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": false
+            },
+            {
+              "id": "channel",
+              "displayName": "channel",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": false
+            },
+            {
+              "id": "subject",
+              "displayName": "subject",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": false
+            },
+            {
+              "id": "message",
+              "displayName": "message",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": false
+            },
+            {
+              "id": "status",
+              "displayName": "status",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": false
+            },
+            {
+              "id": "approved_at",
+              "displayName": "approved_at",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": false
+            },
+            {
+              "id": "sent_at",
+              "displayName": "sent_at",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": false
+            },
+            {
+              "id": "reply_status",
+              "displayName": "reply_status",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": false
+            },
+            {
+              "id": "notes",
+              "displayName": "notes",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": false
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "15ae65ea-7d61-4850-8a97-7d620bce4d7c",
+      "name": "Log Outreach (Skipped)",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [
+        -320,
+        368
+      ]
+    },
+    {
+      "parameters": {},
+      "id": "30c0f921-b2c5-4fc9-868f-0d2621ed97f4",
+      "name": "No Email — End",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [
+        -1280,
+        576
+      ]
+    },
+    {
+      "parameters": {},
+      "id": "6c8a4678-6d47-4130-9161-4f76eb970b77",
+      "name": "Not Qualified — End",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [
+        -2016,
+        608
+      ]
+    },
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {}
+          ]
+        }
+      },
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.3,
+      "position": [
+        -4032,
+        544
+      ],
+      "id": "0f4b4b95-aaf2-412e-990f-f0d71345a5fd",
+      "name": "Schedule Trigger"
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Load Sender Profile": {
+      "main": [
+        [
+          {
+            "node": "Load Known Prospects",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Load Known Prospects": {
+      "main": [
+        [
+          {
+            "node": "Load Target Profile",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Load Target Profile": {
+      "main": [
+        [
+          {
+            "node": "Build Search Queries",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build Search Queries": {
+      "main": [
+        [
+          {
+            "node": "Apollo People Search",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Apollo People Search": {
+      "main": [
+        [
+          {
+            "node": "Parse Response",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Parse Response": {
+      "main": [
+        [
+          {
+            "node": "Normalize Prospect",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Normalize Prospect": {
+      "main": [
+        [
+          {
+            "node": "Pre-Filter",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Pre-Filter": {
+      "main": [
+        [
+          {
+            "node": "AI Prospect Qualification",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "AI Prospect Qualification": {
+      "main": [
+        [
+          {
+            "node": "Deterministic Qualification",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Qualification Model": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "AI Prospect Qualification",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Qualification Schema": {
+      "ai_outputParser": [
+        [
+          {
+            "node": "AI Prospect Qualification",
+            "type": "ai_outputParser",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Deterministic Qualification": {
+      "main": [
+        [
+          {
+            "node": "Write Prospects",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Is Qualified?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Is Qualified?": {
+      "main": [
+        [
+          {
+            "node": "Contact Enrichment (Apollo)",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Not Qualified — End",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Contact Enrichment (Apollo)": {
+      "main": [
+        [
+          {
+            "node": "Set Email Status",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Set Email Status": {
+      "main": [
+        [
+          {
+            "node": "Has Email?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Has Email?": {
+      "main": [
+        [
+          {
+            "node": "AI Outreach Writer",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "No Email — End",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "AI Outreach Writer": {
+      "main": [
+        [
+          {
+            "node": "Build Review",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Outreach Model": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "AI Outreach Writer",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Outreach Schema": {
+      "ai_outputParser": [
+        [
+          {
+            "node": "AI Outreach Writer",
+            "type": "ai_outputParser",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build Review": {
+      "main": [
+        [
+          {
+            "node": "Telegram Approval",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Telegram Approval": {
+      "main": [
+        [
+          {
+            "node": "Approved?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Approved?": {
+      "main": [
+        [
+          {
+            "node": "Send Email (as me)",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Log Outreach (Skipped)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send Email (as me)": {
+      "main": [
+        [
+          {
+            "node": "Telegram Notify (Sent)",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Log Outreach (Sent)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Schedule Trigger": {
+      "main": [
+        [
+          {
+            "node": "Load Sender Profile",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate"
+  },
+  "versionId": "8ff735a7-db3e-4e72-a304-89a5361f85e9",
+  "meta": {
+    "instanceId": "6c31899a36a0cc328b6db671bec30ec5e58c49ddc013c07e94c2835f536eac4f"
+  },
+  "nodeGroups": [
+    {
+      "id": "a2ca69cd-1bfd-46e4-b270-91da70b5f905",
+      "nodeIds": [
+        "8bbbf0b4-0cbe-4d5c-bfd8-c357f7de7e70",
+        "1c151167-134c-4c2a-ac95-f4f41d925e87",
+        "e49512a7-99cd-4dbd-bb70-0840229319f0",
+        "cc40a48b-91d0-4ee2-9e5a-c887c2c18c8d"
+      ],
+      "name": "Live Prospect Source Adapter (Apollo)",
+      "description": "Pulls recently-transitioned professionals from Apollo People Search, one normalized item per person, with deterministic role-change detection."
+    }
+  ],
+  "id": "befppUaCia3CzU2M",
+  "tags": []
+}
