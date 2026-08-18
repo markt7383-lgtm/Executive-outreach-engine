@@ -1,0 +1,6 @@
+.env
+*.pem
+*.key
+credentials*
+*.secret
+.DS_Store
